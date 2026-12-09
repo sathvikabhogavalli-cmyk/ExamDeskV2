@@ -1,0 +1,15 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {estimate,priority,makePlan,sessionMetrics,pauseSession,resumeSession} from '../engine.mjs';
+const a={id:'a',name:'Paging',minutes:45,importance:5,score:40};const b={id:'b',name:'DMA',minutes:30,importance:2,score:70};
+test('unknown score treated as knowledge gap',()=>assert.ok(priority({...a,score:null})>priority(a)));
+test('weak important topic ranks first',()=>assert.equal(makePlan([b,a],[],180).items[0].topicId,'a'));
+test('duration estimate learns from completed outcomes',()=>assert.equal(estimate(a,[{topicId:'a',completed:true,activeMinutes:75,estimate:45}]),75));
+test('unfinished sessions do not distort estimate',()=>assert.equal(estimate(a,[{topicId:'a',completed:false,activeMinutes:5,estimate:45}]),45));
+test('buffer and breaks fit budget',()=>{const p=makePlan([a,b],[],100);assert.equal(p.used+p.buffer+p.unused,100);assert.ok(p.items.some(i=>i.kind==='break'));});
+test('overrun defers work rather than removes buffer',()=>{const p=makePlan([a,b],[],50);assert.equal(p.buffer,15);assert.ok(p.deferred.length);assert.ok(p.used<=35);});
+test('no work if budget below buffer',()=>assert.equal(makePlan([a],[],5).items.length,0));
+test('mastered topic waits until retest due',()=>assert.equal(makePlan([{...a,score:90,retestDue:200}],[],100,15,45,10,100).items.length,0));
+test('due retest returns to plan',()=>assert.equal(makePlan([{...a,score:90,retestDue:200}],[],100,15,45,10,201).items[0].topicId,'a'));
+test('pause excludes interruption from focus duration',()=>{const s={startedAt:0,pausedAt:null,pausedMs:0,interruptions:0};const p=pauseSession(s,60000);const r=resumeSession(p,120000);assert.deepEqual(sessionMetrics(r,180000),{elapsedMinutes:3,activeMinutes:2});assert.equal(r.interruptions,1);});
+test('paused session excludes current pause',()=>assert.equal(sessionMetrics(pauseSession({startedAt:0},60000),120000).activeMinutes,1));
+test('invalid settings rejected',()=>assert.throws(()=>makePlan([a],[],100,15,0,10)));
+test('unfinished work uses revised remaining estimate even after a passing score',()=>{const p=makePlan([{...a,score:90,remainingMinutes:20}],[],100);assert.equal(p.items[0].minutes,20);});
